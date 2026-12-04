@@ -28,6 +28,33 @@
       </span>
     </p>
 
+    <section v-if="meta.key === 'threshold'" class="threshold-diagnosis" data-testid="threshold-diagnosis">
+      <header class="diagnosis-head">
+        <h3>阈值诊断</h3>
+        <button class="btn ghost" type="button" data-testid="refresh-diagnosis" @click="loadDiagnosis">刷新诊断</button>
+      </header>
+      <p v-if="diagnosis?.abnormal_count" class="error-text">
+        检测到 {{ diagnosis.abnormal_count }} 条异常阈值残留，满分咨询可能被显示为低置信度。
+      </p>
+      <p v-else class="diagnosis-ok">当前判停参数无异常残留。</p>
+      <p class="diagnosis-note">{{ diagnosis?.full_score_explanation }}</p>
+      <table v-if="diagnosis?.abnormal_records?.length" class="data-table">
+        <thead>
+          <tr><th>登记编号</th><th>参数名称</th><th>异常阈值</th><th>更新人</th><th>生效时间</th><th>状态</th></tr>
+        </thead>
+        <tbody>
+          <tr v-for="record in diagnosis.abnormal_records" :key="record.id">
+            <td>{{ record.登记编号 }}</td>
+            <td>{{ record.参数名称 }}</td>
+            <td>{{ record.异常阈值 }}</td>
+            <td>{{ record.负责人 }}</td>
+            <td>{{ record.生效时间 }}</td>
+            <td>{{ record.status }}</td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -99,11 +126,13 @@ import { computed, onMounted, ref } from 'vue'
 import {
   createEntry,
   downloadEntries,
+  fetchThresholdDiagnostics,
   listEntries,
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
-import type { EntryRow } from '@/data/types'
+import { validateThresholdCreate } from '@/api/threshold-validation'
+import type { EntryRow, ThresholdDiagnostics } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
@@ -115,6 +144,7 @@ const filterFields = meta.fields.slice(0, 3)
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const diagnosis = ref<ThresholdDiagnostics | null>(null)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -151,6 +181,12 @@ function openCreate() {
 }
 
 async function submitCreate() {
+  // 阈值页先在本地拦截 nan/inf/越界，保证页面配置与后端实际判停口径一致。
+  const validationError = validateThresholdCreate(meta.key, createValues.value)
+  if (validationError) {
+    errorMessage.value = validationError
+    return
+  }
   creating.value = true
   errorMessage.value = ''
   try {
@@ -190,5 +226,17 @@ async function reload() {
   }
 }
 
-onMounted(reload)
+async function loadDiagnosis() {
+  if (meta.key !== 'threshold') return
+  try {
+    diagnosis.value = await fetchThresholdDiagnostics()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '阈值诊断读取失败'
+  }
+}
+
+onMounted(() => {
+  void reload()
+  void loadDiagnosis()
+})
 </script>

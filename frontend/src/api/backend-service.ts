@@ -1,8 +1,9 @@
-import { request } from './client'
+import { fetchJson, request } from './client'
 import { moduleMeta } from '@/data/modules'
-import type { ActionResult, EntryRow, OverviewResult, PageResult } from '@/data/types'
+import type { ActionResult, EntryRow, OverviewResult, PageResult, ThresholdDiagnostics } from '@/data/types'
 
 export { moduleMeta }
+export type { ThresholdDiagnostics }
 
 export async function listEntries(
   key: string,
@@ -67,4 +68,59 @@ export async function loadOverview(): Promise<OverviewResult> {
   const response = await request('/api/overview')
   if (!response.ok) throw new Error('运营概览读取失败')
   return await response.json()
+}
+
+export type ThresholdDiagnosticsPayload = ThresholdDiagnostics
+
+export async function fetchThresholdDiagnostics(): Promise<ThresholdDiagnostics> {
+  return fetchJson<ThresholdDiagnostics>('/api/threshold/diagnostics')
+}
+
+export type RecoveryReviewItem = {
+  review_id: number
+  登记编号: string
+  关联咨询编号: string
+  来源: string
+  原判停可核实: boolean
+  当前状态: string
+  接手状态: string
+  误转纠正状态: string
+  处置建议: string
+}
+
+export async function fetchRecoveryReviews(): Promise<RecoveryReviewItem[]> {
+  const payload = await fetchJson<{ items: RecoveryReviewItem[] }>('/api/recovery/reviews')
+  return payload.items
+}
+
+export type RecoveryOrder = {
+  id: number
+  登记编号: string
+  status: string
+  items: Array<{ review_id: number; state: string; note: string }>
+  execution_count: number
+}
+
+export async function openRecoveryOrder(reviewIds: number[], operator: string): Promise<RecoveryOrder> {
+  const response = await request('/api/recovery/orders', {
+    method: 'POST',
+    body: JSON.stringify({ review_ids: reviewIds, operator }),
+  })
+  if (!response.ok) throw new Error('恢复单受理失败')
+  return (await response.json()).order as RecoveryOrder
+}
+
+export async function executeRecoveryOrder(orderId: number): Promise<RecoveryOrder> {
+  const response = await request(`/api/recovery/orders/${orderId}/execute`, { method: 'POST' })
+  if (!response.ok) throw new Error('恢复单执行失败')
+  return (await response.json()).order as RecoveryOrder
+}
+
+export async function requestReviewClaim(reviewId: number, agent: string) {
+  const response = await request(`/api/recovery/reviews/${reviewId}/claims`, {
+    method: 'POST',
+    body: JSON.stringify({ agent }),
+  })
+  if (!response.ok) throw new Error('接手申请提交失败')
+  return (await response.json()).claim as { id: number; 申请编号: string; state: string }
 }

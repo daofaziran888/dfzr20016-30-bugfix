@@ -39,8 +39,9 @@ class Store:
             try:
                 yield
                 db.execute(
-                    "UPDATE modules SET records=? WHERE name=?",
-                    (json.dumps(records, ensure_ascii=False), module),
+                    "INSERT INTO modules(name, records) VALUES(?,?) "
+                    "ON CONFLICT(name) DO UPDATE SET records=excluded.records",
+                    (module, json.dumps(records, ensure_ascii=False)),
                 )
             finally:
                 self.active.reset(token)
@@ -53,7 +54,17 @@ class Store:
         return json.loads(row[0]) if row else []
 
     def module_names(self):
+        # 业务模块仍以种子模块为准；恢复单等流程性模块通过 ensure_module 单独建表，
+        # 不出现在运营概览的 18 个业务模块统计里。
         return sorted(SEED_ROWS)
+
+    def ensure_module(self, name: str) -> None:
+        """确保流程性模块（如异常阈值恢复单）有可读写的空记录行。"""
+        with closing(self.connect()) as db, db:
+            db.execute(
+                "INSERT OR IGNORE INTO modules VALUES (?,?)",
+                (name, json.dumps([], ensure_ascii=False)),
+            )
 
     def rows(self, module):
         active = self.active.get()

@@ -2,11 +2,13 @@
 from __future__ import annotations
 
 from collections import Counter
+import math
 from math import log, sqrt
 import re
 from typing import Any
 
 from app.services.base import BaseModuleService
+from app.services.threshold import DEFAULT_THRESHOLDS, parse_finite
 from app.store import store
 
 
@@ -38,14 +40,29 @@ def _cosine_sim(a: dict[str, float], b: dict[str, float]) -> float:
 
 
 def _get_threshold(param_name: str, default: float) -> float:
-    """从阈值配置模块读取配置值，未配置时使用默认值。"""
-    for row in store.rows("threshold"):
-        if row.get("参数名称") == param_name and row.get("status") == "已确认":
-            try:
-                return float(row.get("当前阈值", default))
-            except (ValueError, TypeError):
-                return default
+    """读取判停阈值：异常残留（nan/inf/越界）一律不采用，暂用既有默认值。"""
+    from app.services.threshold import ThresholdService
+    resolved = ThresholdService().resolve_threshold(param_name)
+    value = resolved.get("value")
+    if isinstance(value, (int, float)) and math.isfinite(float(value)):
+        return float(value)
     return default
+
+
+def _threshold_snapshot() -> dict[str, Any]:
+    """记录本次判停实际使用的门槛和来源，供复核/恢复单回查。"""
+    from app.services.threshold import ThresholdService
+    svc = ThresholdService()
+    snapshot: dict[str, Any] = {}
+    for param, fallback in DEFAULT_THRESHOLDS.items():
+        resolved = svc.resolve_threshold(param)
+        snapshot[param] = {
+            "value": resolved.get("value") if resolved.get("value") is not None else fallback,
+            "source": resolved.get("source"),
+            "config_id": resolved.get("config_id"),
+            "fell_back_to_default": bool(resolved.get("fell_back_to_default")),
+        }
+    return snapshot
 
 
 class IntentPredictService(BaseModuleService):
@@ -146,18 +163,35 @@ class IntentPredictService(BaseModuleService):
         best_score, best_sample = scores[best_label]
         runner_up_score = scores[ranked[1]][0] if len(ranked) > 1 else 0.0
 
-        # 从阈值配置读取判断标准
-        min_conf = _get_threshold("min_confidence", 0.15)
-        margin = _get_threshold("confidence_margin", 0.05)
+        # 从阈值配置读取判断标准（异常残留会被净化为默认值，不会让判停失真）
+        min_conf = _get_threshold("min_confidence", DEFAULT_THRESHOLDS["min_confidence"])
+        margin = _get_threshold("confidence_margin", DEFAULT_THRESHOLDS["confidence_margin"])
         certain = best_score >= min_conf and best_score - runner_up_score >= margin
+
+        # 分数必须是有限数字，任何 nan/inf 都压成 0.0，避免下游再出现 NaN 残留。
+        parsed_score = parse_finite(round(best_score, 4))
+        safe_score = parsed_score if parsed_score is not None else 0.0
+        if len(ranked) > 1:
+            parsed_runner_up = parse_finite(round(runner_up_score, 4))
+            safe_runner_up = parsed_runner_up if parsed_runner_up is not None else 0.0
+        else:
+            safe_runner_up = 0.0
 
         return {
             "预测分类": best_label if certain else f"{best_label}(低置信度)",
-            "置信度分数": round(best_score, 4),
+            "置信度分数": safe_score,
             "参考样本": best_sample,
             "需人工复核": not certain,
             "备选分类": ranked[1] if len(ranked) > 1 else None,
-            "备选分数": round(runner_up_score, 4) if len(ranked) > 1 else 0.0,
+            "备选分数": safe_runner_up,
+            "判停快照": {
+                **_threshold_snapshot(),
+                "best_score": safe_score,
+                "runner_up_score": safe_runner_up,
+                "min_confidence": min_conf,
+                "confidence_margin": margin,
+                "certain": certain,
+            },
         }
 
     def compute_model_stats(self) -> dict[str, Any]:

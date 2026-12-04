@@ -251,3 +251,21 @@ h2 {
     max-height: 90dvh;
   }
 }
+
+/* 阈值诊断面板：异常残留、更新人审计与满分误判原因 */
+.threshold-diagnosis {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  margin: 10px 0;
+}
+.threshold-diagnosis .diagnosis-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.threshold-diagnosis h3 { margin: 0; font-size: 15px; }
+.diagnosis-ok { color: #067647; margin: 4px 0; }
+.diagnosis-note { color: #475467; font-size: 13px; margin: 6px 0; }

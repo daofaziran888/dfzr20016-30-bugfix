@@ -58,6 +58,7 @@ class InquiryService(BaseModuleService):
         needs_review = result.get("需人工复核", False)
 
         # 创建意图预测记录
+        snapshot = result.get("判停快照", {})
         with store.edit("intent_predict"):
             pred_rows = store.rows("intent_predict")
             pred_id = max((int(row.get("id", 0)) for row in pred_rows), default=0) + 1
@@ -76,6 +77,9 @@ class InquiryService(BaseModuleService):
                 "status": "草稿",
                 "pending": True,
                 "abnormal": needs_review,
+                # 判停依据留痕：恢复单/复核可核实当时用的是哪套门槛。
+                "关联咨询编号": inquiry.get("登记编号") or f"INQU-{inquiry['id']:04d}",
+                "判停快照": snapshot,
             })
 
         # 低置信度自动创建人工复核记录
@@ -96,4 +100,11 @@ class InquiryService(BaseModuleService):
                     "status": "草稿",
                     "pending": True,
                     "abnormal": False,
+                    # 误转纠正所需的关联与判停证据。
+                    "关联咨询编号": inquiry.get("登记编号") or f"INQU-{inquiry['id']:04d}",
+                    "关联预测编号": f"INTE-{pred_id:04d}",
+                    "判停快照": snapshot,
+                    "接手状态": "待接手",
+                    "误转纠正状态": "",
+                    "来源": "低置信度自动转复核",
                 })
